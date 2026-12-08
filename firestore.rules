@@ -1,0 +1,250 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'davidfrancisco1717@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'ACTIVE'
+      );
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'status', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'role', 'status', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.role in ['CLIENT', 'ADMIN']
+        && data.status in ['ACTIVE', 'SUSPENDED']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlan(data, planId) {
+      return data.keys().hasAll(['id', 'name', 'description', 'price', 'currency', 'durationDays', 'active', 'benefits', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'price', 'currency', 'durationDays', 'active', 'benefits', 'createdAt'])
+        && data.id is string && data.id == planId && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.description is string && data.description.size() >= 2 && data.description.size() <= 500
+        && (data.price is int || data.price is float) && data.price > 0 && data.price <= 1000000
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10
+        && data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 3650
+        && data.active is bool
+        && data.benefits is list && data.benefits.size() >= 1 && data.benefits.size() <= 12
+        && data.benefits[0] is string && data.benefits[0].size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubscription(data, subscriptionId) {
+      return data.keys().hasAll(['id', 'userId', 'planId', 'status', 'startDate', 'expirationDate', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'planId', 'status', 'startDate', 'expirationDate', 'createdAt'])
+        && data.id is string && data.id == subscriptionId && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.planId is string && isValidId(data.planId)
+        && data.status in ['ACTIVE', 'EXPIRED', 'CANCELLED', 'SUSPENDED']
+        && data.startDate is timestamp
+        && data.expirationDate is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPayment(data, paymentId) {
+      return data.keys().hasAll(['id', 'userId', 'planId', 'amount', 'currency', 'status', 'transactionReference', 'proofUrl', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'planId', 'amount', 'currency', 'status', 'transactionReference', 'proofUrl', 'rejectionReason', 'createdAt', 'reviewedAt', 'reviewedBy'])
+        && data.id is string && data.id == paymentId && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.planId is string && isValidId(data.planId)
+        && (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10
+        && data.status in ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']
+        && data.transactionReference is string && data.transactionReference.size() <= 140
+        && data.proofUrl is string && data.proofUrl.size() <= 500
+        && (data.proofUrl == '' || data.proofUrl.matches('^(/api/proofs/[a-zA-Z0-9_\\-]+|https://.*)$'))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 400))
+        && data.createdAt is timestamp
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp)
+        && (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && isValidId(data.reviewedBy)));
+    }
+
+    function isValidAccessLog(data, logId) {
+      return data.keys().hasAll(['id', 'userId', 'action', 'timestamp', 'metadata'])
+        && data.keys().hasOnly(['id', 'userId', 'action', 'timestamp', 'metadata'])
+        && data.id is string && data.id == logId && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.timestamp is timestamp
+        && data.metadata is map && data.metadata.size() <= 20;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['platformName', 'supportEmail', 'paymentInstructions', 'currency', 'maintenanceMode'])
+        && data.keys().hasOnly(['platformName', 'supportEmail', 'paymentInstructions', 'currency', 'maintenanceMode'])
+        && data.platformName is string && data.platformName.size() >= 2 && data.platformName.size() <= 80
+        && data.supportEmail is string && data.supportEmail.size() >= 5 && data.supportEmail.size() <= 160
+        && data.paymentInstructions is string && data.paymentInstructions.size() >= 5 && data.paymentInstructions.size() <= 2000
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10
+        && data.maintenanceMode is bool;
+    }
+
+    // 3. Collection Rules
+
+    // Users: PII protected; users can only register as CLIENT + ACTIVE, never escalate role
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time
+        && (
+          (incoming().role == 'CLIENT' && incoming().status == 'ACTIVE') ||
+          (isBootstrappedAdmin() && incoming().role == 'ADMIN' && incoming().status == 'ACTIVE')
+        );
+      allow update: if isValidId(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName'])
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Plans: Active plans publicly readable; only Admin can write
+    match /plans/{planId} {
+      allow get: if isValidId(planId) && (resource.data.active == true || isAdmin());
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(planId)
+        && isAdmin()
+        && isValidPlan(incoming(), planId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(planId)
+        && isAdmin()
+        && isValidPlan(incoming(), planId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(planId) && isAdmin();
+    }
+
+    // Subscriptions: Client reads own; only Admin/server creates or modifies
+    match /subscriptions/{subscriptionId} {
+      allow get: if isValidId(subscriptionId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(subscriptionId)
+        && isAdmin()
+        && isValidSubscription(incoming(), subscriptionId)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(incoming().userId))
+        && exists(/databases/$(database)/documents/plans/$(incoming().planId));
+      allow update: if isValidId(subscriptionId)
+        && isAdmin()
+        && isValidSubscription(incoming(), subscriptionId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // Payments: Client creates PENDING matching plan price; Admin approves/rejects
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(paymentId)
+        && isSignedIn()
+        && isValidPayment(incoming(), paymentId)
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && !('rejectionReason' in incoming())
+        && (!('reviewedAt' in incoming()) || incoming().reviewedAt == null)
+        && (!('reviewedBy' in incoming()) || incoming().reviewedBy == null)
+        && exists(/databases/$(database)/documents/plans/$(incoming().planId))
+        && get(/databases/$(database)/documents/plans/$(incoming().planId)).data.active == true
+        && incoming().amount == get(/databases/$(database)/documents/plans/$(incoming().planId)).data.price
+        && incoming().currency == get(/databases/$(database)/documents/plans/$(incoming().planId)).data.currency;
+      allow update: if isValidId(paymentId)
+        && isValidPayment(incoming(), paymentId)
+        && incoming().id == existing().id
+        && incoming().userId == existing().userId
+        && incoming().planId == existing().planId
+        && incoming().amount == existing().amount
+        && incoming().currency == existing().currency
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().userId)
+            && existing().status == 'PENDING'
+            && (
+              (incoming().diff(existing()).affectedKeys().hasOnly(['transactionReference', 'proofUrl']) && incoming().status == 'PENDING') ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['status']) && incoming().status == 'CANCELLED')
+            )
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Access logs: Immutable audit logs; users can view/create own events, Admin views all
+    match /access_logs/{logId} {
+      allow get: if isValidId(logId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidAccessLog(incoming(), logId)
+        && incoming().timestamp == request.time
+        && (incoming().userId == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    // Settings: Platform configuration (non-secret); public get for platform/payment instructions, Admin write
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'platform';
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId)
+        && settingId == 'platform'
+        && isAdmin()
+        && isValidSettings(incoming());
+      allow delete: if false;
+    }
+  }
+}

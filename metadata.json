@@ -1,0 +1,8 @@
+{
+  "name": "ORION ACCESS",
+  "description": "Plataforma independente de comercialização de assinaturas e gestão de acesso ao Orion Trader Bot.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
